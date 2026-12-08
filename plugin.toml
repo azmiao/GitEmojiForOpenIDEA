@@ -1,7 +1,8 @@
 id = "azmiao.git-emoji-lint"
 name = "Git Emoji Lint"
-version = "0.1.0"
+version = "1.0.0"
 description = "Choose an emoji prefix for your Git commit message without losing the text you already wrote."
+change-notes = "First signed release for the OpenIDEA community marketplace."
 authors = ["AZMIAO"]
 homepage = "https://github.com/azmiao/GitEmojiForOpenIDEA"
 license = "MIT"

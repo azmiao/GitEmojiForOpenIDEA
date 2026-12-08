@@ -17,6 +17,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      asset: ${{ steps.metadata.outputs.asset }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,28 +47,31 @@ jobs:
           rustup show
           cargo fmt --all -- --check
           cargo test --locked
-      - name: Install OpenIDEA packaging tool
-        env:
-          OPENIDEA_VERSION: v0.1.58
-          CLI_SHA256: 7704711a5a987826d83a5e98cd8799e801a37d0324142f4c2a8e05a2ae370d1e
-        run: |
-          curl --fail --silent --show-error --location --retry 3 \
-            "https://github.com/l0ng-ai/openidea/releases/download/$OPENIDEA_VERSION/openidea-plugin-linux-x86_64.gz" \
-            --output "$RUNNER_TEMP/openidea-plugin.gz"
-          printf '%s  %s\n' "$CLI_SHA256" "$RUNNER_TEMP/openidea-plugin.gz" | sha256sum --check
-          gzip -dc "$RUNNER_TEMP/openidea-plugin.gz" > "$RUNNER_TEMP/openidea-plugin"
-          chmod +x "$RUNNER_TEMP/openidea-plugin"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Build and validate installable package
-        env:
-          ASSET: ${{ steps.metadata.outputs.asset }}
+      - name: Build WebAssembly component
         run: |
           cargo build --locked --release --target wasm32-wasip2
           install -Dm644 target/wasm32-wasip2/release/git_emoji_for_openidea.wasm dist/plugin.wasm
+      - name: Upload component for release signing
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-component
+          path: dist/plugin.wasm
+          if-no-files-found: error
+      - name: Set up development packaging tool
+        if: github.ref_type != 'tag'
+        uses: ./.github/actions/setup-openidea-plugin
+      - name: Pack and validate unsigned build
+        if: github.ref_type != 'tag'
+        env:
+          ASSET: ${{ steps.metadata.outputs.asset }}
+        run: |
           openidea-plugin pack . --out "dist/$ASSET"
           openidea-plugin check "dist/$ASSET"
           (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
-      - uses: actions/upload-artifact@v7
+      - name: Upload unsigned package for testing
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v7
         with:
           name: openidea-plugin
           path: |
@@ -78,19 +83,48 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-24.04
+    environment: openidea-release
     timeout-minutes: 5
     permissions:
       contents: write
+    env:
+      ASSET: ${{ needs.build.outputs.asset }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: openidea-plugin
-          path: release
+          name: wasm-component
+          path: dist
+      - uses: ./.github/actions/setup-openidea-plugin
+      - name: Sign and verify release package
+        env:
+          SIGNING_KEY: ${{ secrets.OPENIDEA_SIGNING_KEY }}
+          PUBLISHER_KEY: ${{ vars.OPENIDEA_PUBLISHER_PUBLIC_KEY }}
+        run: |
+          if [[ -z "$SIGNING_KEY" || -z "$PUBLISHER_KEY" ]]; then
+            echo "Configure the OpenIDEA signing key and public key in openidea-release" >&2
+            exit 1
+          fi
+          scratch="$(mktemp -d)"
+          trap 'rm -rf -- "$scratch"' EXIT
+          key_file="$scratch/publisher.key"
+          (umask 077; printf '%s' "$SIGNING_KEY" > "$key_file")
+          unset SIGNING_KEY
+          openidea-plugin pack . --key "$key_file" --publisher azmiao --out "dist/$ASSET"
+          rm -- "$key_file"
+          openidea-plugin check "dist/$ASSET"
+          jq -n --arg key "$PUBLISHER_KEY" \
+            '{format:1,publishers:[{id:"azmiao",name:"AZMIAO",keys:[{key:$key,revoked:false}]}],plugins:[],revoked:[]}' \
+            > "$scratch/index.json"
+          openidea-plugin index dist --out "$scratch/index.json"
+          (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          (cd release && sha256sum --check *.sha256)
-          gh release create "$RELEASE_TAG" release/*.oiplugin release/*.oiplugin.sha256 \
+          (cd dist && sha256sum --check "$ASSET.sha256")
+          gh release create "$RELEASE_TAG" "dist/$ASSET" "dist/$ASSET.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" --generate-notes
