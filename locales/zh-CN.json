@@ -1,0 +1,15 @@
+{
+  "Choose an emoji prefix for your Git commit message without losing the text you already wrote.": "选择 Git 提交消息的 Emoji 前缀，保留已输入的正文。",
+  "Insert Emoji Commit Prefix": "插入 Emoji 提交前缀",
+  "Commit Templates": "提交模板",
+  "Prefix format": "前缀格式",
+  "Placeholders: ${type}, ${emoji}, ${name}, ${description}.": "可用占位符：${type}、${emoji}、${name}、${description}。",
+  "Keep existing message text": "保留已输入的正文",
+  "Replace a recognized prefix without changing the rest of the message.": "只替换已识别的前缀，不改动其余内容。",
+  "Templates": "模板",
+  "Type": "类型",
+  "Name": "名称",
+  "Description": "描述",
+  "Reads the current commit draft so the existing message can be kept.": "读取提交草稿，以保留已输入的内容。",
+  "Updates the draft message after a template is selected. Does not stage or commit files.": "选择模板后更新草稿消息，不暂存或提交文件。"
+}

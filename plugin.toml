@@ -1,0 +1,36 @@
+id = "azmiao.git-emoji-lint"
+name = "Git Emoji Lint"
+version = "0.1.0"
+description = "Choose an emoji prefix for your Git commit message without losing the text you already wrote."
+authors = ["AZMIAO"]
+homepage = "https://github.com/azmiao/GitEmojiForOpenIDEA"
+license = "MIT"
+categories = ["vcs"]
+engines.openidea = "^1.21"
+wasm = "dist/plugin.wasm"
+icon = "icons/emoji-commit.svg"
+icon-dark = "icons/emoji-commit-dark.svg"
+
+[capabilities]
+required = ["vcs.read", "vcs.write"]
+
+[capabilities.reasons]
+"vcs.read" = "Reads the current commit draft so the existing message can be kept."
+"vcs.write" = "Updates the draft message after a template is selected. Does not stage or commit files."
+
+[[contributes.commands]]
+id = "insert-prefix"
+title = "Insert Emoji Commit Prefix"
+category = "Git Emoji Lint"
+
+[[contributes.menus]]
+menu = "commit.message"
+command = "insert-prefix"
+
+[contributes.settings]
+title = "Git Emoji Lint"
+
+[[contributes.settings.pages]]
+id = "commit-templates"
+title = "Commit Templates"
+schema = "settings.schema.json"

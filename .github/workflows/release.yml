@@ -1,0 +1,96 @@
+name: Build and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        id: metadata
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+
+          with open('Cargo.toml', 'rb') as file:
+              cargo_version = tomllib.load(file)['package']['version']
+          with open('plugin.toml', 'rb') as file:
+              version = tomllib.load(file)['version']
+          if version != cargo_version or not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
+              raise SystemExit('Cargo.toml and plugin.toml must have the same X.Y.Z version')
+          if os.environ['GITHUB_REF_TYPE'] == 'tag' and os.environ['GITHUB_REF_NAME'] != f'v{version}':
+              raise SystemExit(f'Tag must be v{version}, got {os.environ["GITHUB_REF_NAME"]}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f'asset=azmiao.git-emoji-lint-{version}.oiplugin', file=output)
+          PY
+      - name: Check and test the plugin
+        run: |
+          rustup show
+          cargo fmt --all -- --check
+          cargo test --locked
+      - name: Install OpenIDEA packaging tool
+        env:
+          OPENIDEA_VERSION: v0.1.58
+          CLI_SHA256: 7704711a5a987826d83a5e98cd8799e801a37d0324142f4c2a8e05a2ae370d1e
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/l0ng-ai/openidea/releases/download/$OPENIDEA_VERSION/openidea-plugin-linux-x86_64.gz" \
+            --output "$RUNNER_TEMP/openidea-plugin.gz"
+          printf '%s  %s\n' "$CLI_SHA256" "$RUNNER_TEMP/openidea-plugin.gz" | sha256sum --check
+          gzip -dc "$RUNNER_TEMP/openidea-plugin.gz" > "$RUNNER_TEMP/openidea-plugin"
+          chmod +x "$RUNNER_TEMP/openidea-plugin"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Build and validate installable package
+        env:
+          ASSET: ${{ steps.metadata.outputs.asset }}
+        run: |
+          cargo build --locked --release --target wasm32-wasip2
+          install -Dm644 target/wasm32-wasip2/release/git_emoji_for_openidea.wasm dist/plugin.wasm
+          openidea-plugin pack . --out "dist/$ASSET"
+          openidea-plugin check "dist/$ASSET"
+          (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openidea-plugin
+          path: |
+            dist/*.oiplugin
+            dist/*.oiplugin.sha256
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: openidea-plugin
+          path: release
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          (cd release && sha256sum --check *.sha256)
+          gh release create "$RELEASE_TAG" release/*.oiplugin release/*.oiplugin.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" --generate-notes
